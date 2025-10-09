@@ -4,6 +4,7 @@ const mongoose = require('mongoose');
 const path = require('path');
 const fs = require('fs');
 const multer = require('multer');
+const PDFQAService = require('./services/pdfQAService');
 
 const app = express();
 const PORT = process.env.PORT || 5001;
@@ -357,6 +358,59 @@ app.post('/api/chat/message', (req, res) => {
       timestamp: new Date().toISOString()
     }
   });
+});
+
+// PDF Q&A endpoint
+app.post('/api/chat/pdf-answer', async (req, res) => {
+  try {
+    const { pdfId, question } = req.body;
+
+    if (!pdfId || !question) {
+      return res.status(400).json({
+        success: false,
+        error: 'PDF ID and question are required'
+      });
+    }
+
+    console.log(`🤔 Question received: "${question}" for PDF: ${pdfId}`);
+    
+    // Find the PDF in our tracked list
+    const pdf = uploadedPDFs.find(p => p.id === pdfId);
+    
+    if (!pdf) {
+      return res.status(404).json({
+        success: false,
+        error: `PDF with ID ${pdfId} not found`
+      });
+    }
+
+    const pdfPath = path.join(uploadsDir, pdf.filename);
+    
+    if (!fs.existsSync(pdfPath)) {
+      return res.status(404).json({
+        success: false,
+        error: `PDF file not found on disk`
+      });
+    }
+
+    console.log(`🔍 Searching for answer in: ${pdf.originalName}`);
+    
+    const answerResult = await PDFQAService.answerQuestionFromPDF(pdfPath, question);
+    
+    res.json({
+      success: true,
+      ...answerResult,
+      pdfName: pdf.originalName,
+      timestamp: new Date().toISOString()
+    });
+
+  } catch (error) {
+    console.error('PDF Q&A error:', error);
+    res.status(500).json({ 
+      success: false, 
+      error: error.message 
+    });
+  }
 });
 
 // Get all users (for debugging)

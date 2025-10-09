@@ -167,10 +167,10 @@ app.get('/api/pdf/:filename', (req, res) => {
   res.sendFile(filePath);
 });
 
-// PDF-based quiz generation
+// PDF-based quiz generation with variety
 app.post('/api/quiz/generate-from-pdf', async (req, res) => {
   try {
-    const { pdfId, questionTypes = ['mcq', 'saq', 'laq'], count = 5 } = req.body;
+    const { pdfId, questionTypes = ['mcq', 'saq', 'laq'], count = 5, seed } = req.body;
 
     if (!pdfId) {
       return res.status(400).json({
@@ -180,7 +180,7 @@ app.post('/api/quiz/generate-from-pdf', async (req, res) => {
     }
 
     console.log(`🔍 Looking for PDF with ID: ${pdfId}`);
-    console.log(`📚 Tracked PDFs:`, uploadedPDFs.map(p => ({ id: p.id, filename: p.filename })));
+    console.log(`🎲 Using seed for variety: ${seed}`);
     
     // Find the PDF in our tracked list
     const pdf = uploadedPDFs.find(p => p.id === pdfId);
@@ -203,11 +203,12 @@ app.post('/api/quiz/generate-from-pdf', async (req, res) => {
     }
 
     console.log(`✅ Found PDF: ${pdf.originalName} (${pdf.filename})`);
-    console.log(`📊 Generating ${count} questions from PDF content...`);
+    console.log(`🎲 Generating ${count} UNIQUE questions from PDF content...`);
     
-    const quizData = await QuizService.generateQuestionsFromPDF(pdfPath, questionTypes, count);
+    // Pass the seed to the quiz service
+    const quizData = await QuizService.generateQuestionsFromPDF(pdfPath, questionTypes, count, seed);
     
-    const quizId = 'quiz-' + Date.now();
+    const quizId = 'quiz-' + (seed || Date.now());
 
     res.json({
       success: true,
@@ -215,7 +216,9 @@ app.post('/api/quiz/generate-from-pdf', async (req, res) => {
       questions: quizData.questions,
       count: quizData.questions.length,
       source: 'pdf-content',
-      pdfUsed: pdf.originalName
+      pdfUsed: pdf.originalName,
+      generatedAt: new Date().toISOString(),
+      seed: seed
     });
 
   } catch (error) {
@@ -225,6 +228,20 @@ app.post('/api/quiz/generate-from-pdf', async (req, res) => {
       error: error.message 
     });
   }
+});
+
+// Mock quiz generation with seed support
+app.post('/api/quiz/generate', (req, res) => {
+  const { seed } = req.body;
+  console.log(`🎲 Generating mock quiz with seed: ${seed}`);
+  
+  const mockQuestions = QuizService.generateDynamicMockQuestions('', ['mcq', 'saq', 'laq'], 3, seed);
+  
+  res.json({
+    success: true,
+    quizId: 'quiz-' + (seed || Date.now()),
+    questions: mockQuestions.questions
+  });
 });
 
 // Quiz attempt storage - ALWAYS use default user
@@ -327,33 +344,6 @@ function getPDFName(pdfId) {
   const pdf = uploadedPDFs.find(p => p.id === pdfId);
   return pdf ? pdf.originalName : `PDF ${pdfId}`;
 }
-
-// Mock quiz generation (fallback endpoint)
-app.post('/api/quiz/generate', (req, res) => {
-  const mockQuestions = [
-    {
-      type: 'mcq',
-      question: 'What is the SI unit of force?',
-      options: ['Joule', 'Newton', 'Watt', 'Pascal'],
-      correctAnswer: '1',
-      explanation: 'Force is measured in Newtons (N) in the SI system.',
-      pageReference: 'Page 45'
-    },
-    {
-      type: 'saq',
-      question: 'Explain Newton\'s First Law of Motion.',
-      correctAnswer: 'An object at rest stays at rest and an object in motion stays in motion with the same speed and in the same direction unless acted upon by an unbalanced force.',
-      explanation: 'This is also known as the law of inertia.',
-      pageReference: 'Page 78'
-    }
-  ];
-
-  res.json({
-    success: true,
-    quizId: 'quiz-' + Date.now(),
-    questions: mockQuestions
-  });
-});
 
 // Mock chat endpoint
 app.post('/api/chat/message', (req, res) => {

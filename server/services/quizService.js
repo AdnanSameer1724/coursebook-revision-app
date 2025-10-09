@@ -8,11 +8,11 @@ if (process.env.OPENAI_API_KEY) {
     apiKey: process.env.OPENAI_API_KEY
   });
 } else {
-  console.log('⚠️ OPENAI_API_KEY not set, using mock question generation');
+  console.log('⚠️ OPENAI_API_KEY not set, using dynamic mock question generation');
 }
 
 class QuizService {
-  static async generateQuestionsFromPDF(pdfPath, questionTypes = ['mcq', 'saq', 'laq'], count = 5) {
+  static async generateQuestionsFromPDF(pdfPath, questionTypes = ['mcq', 'saq', 'laq'], count = 5, seed = null) {
     try {
       // Extract text from PDF
       const extractionResult = await PDFExtractionService.extractTextFromPDF(pdfPath);
@@ -24,8 +24,8 @@ class QuizService {
       const cleanedText = PDFExtractionService.cleanText(extractionResult.text);
       
       if (cleanedText.length < 100) {
-        console.log('⚠️ PDF text extraction yielded insufficient content, using mock questions');
-        return this.generateMockQuestions(questionTypes, count);
+        console.log('⚠️ PDF text extraction yielded insufficient content, using dynamic mock questions');
+        return this.generateDynamicMockQuestions(cleanedText, questionTypes, count, seed);
       }
 
       console.log(`📝 Using ${cleanedText.length} characters from PDF for quiz generation`);
@@ -33,47 +33,47 @@ class QuizService {
       // Generate questions using AI
       if (openai) {
         console.log('🤖 Using AI for question generation');
-        return await this.generateQuestionsWithAI(cleanedText, questionTypes, count);
+        return await this.generateQuestionsWithAI(cleanedText, questionTypes, count, seed);
       } else {
-        // Fallback to mock questions based on PDF content
-        console.log('🔄 Using PDF-based mock questions (AI not available)');
-        return this.generateMockQuestionsFromText(cleanedText, questionTypes, count);
+        // Fallback to dynamic mock questions based on PDF content
+        console.log('🔄 Using PDF-based dynamic mock questions (AI not available)');
+        return this.generateDynamicMockQuestions(cleanedText, questionTypes, count, seed);
       }
     } catch (error) {
       console.error('Quiz generation from PDF error:', error);
-      // Fallback to generic mock questions
-      return this.generateMockQuestions(questionTypes, count);
+      // Fallback to dynamic mock questions
+      return this.generateDynamicMockQuestions('', questionTypes, count, seed);
     }
   }
 
-  static async generateQuestionsWithAI(pdfText, questionTypes, count) {
+  static async generateQuestionsWithAI(pdfText, questionTypes, count, seed = null) {
     try {
-      const prompt = this.buildQuizPrompt(pdfText, questionTypes, count);
+      const prompt = this.buildQuizPrompt(pdfText, questionTypes, count, seed);
       
       const response = await openai.chat.completions.create({
         model: "gpt-3.5-turbo",
         messages: [
           {
             role: "system",
-            content: "You are an expert educational assistant. Create quiz questions strictly based on the provided textbook content. Make questions educational and relevant to the content."
+            content: "You are an expert educational assistant. Create unique quiz questions strictly based on the provided textbook content. Make questions educational and relevant to the content. Ensure each question is different from previous ones."
           },
           {
             role: "user",
             content: prompt
           }
         ],
-        temperature: 0.7,
-        max_tokens: 2000
+        temperature: 0.9, // Higher temperature for more variety
+        max_tokens: 3000 // Increased token limit
       });
 
       return this.parseQuizResponse(response.choices[0].message.content);
     } catch (error) {
       console.error('AI question generation failed:', error);
-      return this.generateMockQuestionsFromText(pdfText, questionTypes, count);
+      return this.generateDynamicMockQuestions(pdfText, questionTypes, count, seed);
     }
   }
 
-  static buildQuizPrompt(pdfText, questionTypes, count) {
+  static buildQuizPrompt(pdfText, questionTypes, count, seed) {
     const typeDescriptions = {
       'mcq': 'Multiple Choice Questions with 4 options and one correct answer',
       'saq': 'Short Answer Questions requiring 2-3 sentence answers',
@@ -83,19 +83,20 @@ class QuizService {
     const selectedTypes = questionTypes.map(type => typeDescriptions[type] || type);
 
     return `
-Generate educational quiz questions from the following textbook content:
+Generate ${count} UNIQUE educational quiz questions from the following textbook content. Make each question different and cover various aspects of the content.
 
 TEXTBOOK CONTENT:
 ${pdfText}
 
-REQUIREMENTS:
-- Generate ${count} questions total distributed among: ${selectedTypes.join(', ')}
+IMPORTANT REQUIREMENTS:
+- Generate EXACTLY ${count} questions total distributed among: ${selectedTypes.join(', ')}
 - For MCQs: Provide 4 plausible options, mark correct answer with index (0-3), include educational explanation
 - For SAQs: Provide expected short answer (2-3 sentences)
 - For LAQs: Provide expected long answer (paragraph)
 - Base questions STRICTLY on the provided content
-- Make questions educational and test understanding
+- Make each question UNIQUE and cover different topics from the text
 - Include relevant page references as "Page X" based on content context
+- Ensure questions are COMPLETE and not cut off
 - Format response as valid JSON only
 
 OUTPUT FORMAT:
@@ -103,18 +104,11 @@ OUTPUT FORMAT:
   "questions": [
     {
       "type": "mcq",
-      "question": "question text",
+      "question": "complete question text here...",
       "options": ["option1", "option2", "option3", "option4"],
       "correctAnswer": 0,
-      "explanation": "educational explanation",
+      "explanation": "educational explanation here...",
       "pageReference": "Page 45"
-    },
-    {
-      "type": "saq",
-      "question": "question text",
-      "correctAnswer": "expected short answer",
-      "explanation": "additional context",
-      "pageReference": "Page 78"
     }
   ]
 }
@@ -123,51 +117,138 @@ Respond with JSON only:
     `;
   }
 
-  static generateMockQuestionsFromText(text, questionTypes, count) {
-    // Generate context-aware mock questions based on extracted text
-    const sentences = text.split('.');
-    const keySentences = sentences.filter(s => s.length > 20).slice(0, 10);
+  static generateDynamicMockQuestions(text, questionTypes, count, seed = null) {
+    // Use seed to create predictable randomness
+    const random = this.createSeededRandom(seed);
     
+    // Extract unique sentences from the text for variety
+    const sentences = text.split(/[.!?]+/).filter(s => s.trim().length > 20);
+    const uniqueSentences = [...new Set(sentences)].slice(0, 20);
+    
+    // Expanded topics for more variety
+    const physicsTopics = [
+      'force and motion', 'energy conservation', 'thermodynamics', 'electromagnetism',
+      'wave phenomena', 'quantum mechanics', 'relativity', 'optics', 'fluid dynamics',
+      'atomic structure', 'nuclear physics', 'particle physics', 'astrophysics',
+      'kinematics', 'dynamics', 'statics', 'circuits', 'magnetism', 'thermodynamics laws',
+      'entropy', 'capacitance', 'induction', 'refraction', 'diffraction', 'quantum states'
+    ];
+    
+    const educationalConcepts = [
+      'fundamental principles', 'key definitions', 'practical applications',
+      'theoretical frameworks', 'experimental methods', 'historical context',
+      'mathematical formulations', 'scientific methodology', 'research implications',
+      'empirical evidence', 'theoretical predictions', 'experimental verification',
+      'conceptual understanding', 'problem-solving approaches', 'analytical techniques'
+    ];
+
     const questions = [];
     
     for (let i = 0; i < count; i++) {
       const type = questionTypes[i % questionTypes.length];
-      const contextSentence = keySentences[i % keySentences.length] || 'Educational concept from the textbook';
       
+      // Use seed-based random selection
+      const topicIndex = Math.floor(random() * physicsTopics.length);
+      const conceptIndex = Math.floor(random() * educationalConcepts.length);
+      const topic = physicsTopics[topicIndex];
+      const concept = educationalConcepts[conceptIndex];
+      
+      // Use actual text content if available, otherwise use generic topics
+      const sentenceIndex = uniqueSentences.length > 0 ? Math.floor(random() * uniqueSentences.length) : i;
+      const contextSentence = uniqueSentences[sentenceIndex] || 
+                            `The ${topic} involves ${concept} as discussed in the textbook`;
+
       if (type === 'mcq') {
+        const questionVariations = [
+          `Based on the textbook content, what is the primary concept described by: "${this.truncateText(contextSentence, 80)}..."?`,
+          `According to the material, which statement best explains: "${this.truncateText(contextSentence, 70)}..."?`,
+          `What is the main significance of: "${this.truncateText(contextSentence, 75)}..." as presented in the text?`,
+          `Which option correctly describes the principle related to: "${this.truncateText(contextSentence, 65)}..."?`,
+          `What key concept is illustrated by: "${this.truncateText(contextSentence, 60)}..." in the textbook?`,
+          `Based on the passage, which description best matches: "${this.truncateText(contextSentence, 55)}..."?`
+        ];
+        
+        const optionSets = [
+          ['A fundamental principle discussed in depth', 'A secondary concept briefly mentioned', 'An unrelated topic from another chapter', 'A common misconception addressed'],
+          ['The core theoretical framework', 'An experimental observation', 'A mathematical derivation', 'A historical anecdote'],
+          ['Key terminology and definitions', 'Practical applications', 'Theoretical implications', 'Future research directions'],
+          ['Primary physical laws involved', 'Supporting evidence provided', 'Counterarguments presented', 'Alternative explanations'],
+          ['Main scientific principles', 'Supporting experimental data', 'Theoretical assumptions', 'Practical limitations'],
+          ['Central concepts and relationships', 'Supporting examples', 'Contradictory evidence', 'Alternative theories']
+        ];
+
+        const qIndex = Math.floor(random() * questionVariations.length);
+        const oIndex = Math.floor(random() * optionSets.length);
+
         questions.push({
           type: 'mcq',
-          question: `Based on the textbook content, what is described by: "${contextSentence.substring(0, 100)}..."?`,
-          options: [
-            'A fundamental principle discussed in the text',
-            'A key concept explained in the material', 
-            'An important definition provided',
-            'A core topic covered'
-          ],
-          correctAnswer: 0,
-          explanation: 'This question tests understanding of the core concepts presented in the PDF content.',
-          pageReference: `Page ${Math.floor(i/2) + 1}`
+          question: questionVariations[qIndex],
+          options: optionSets[oIndex],
+          correctAnswer: 0, // First option is always correct in mock
+          explanation: `This question tests understanding of ${topic} and ${concept} as covered in the textbook material. The correct answer represents the main concept discussed in relation to this topic.`,
+          pageReference: `Page ${Math.floor(random() * 50) + 1}`
         });
       } else if (type === 'saq') {
+        const questionVariations = [
+          `Explain the significance of: "${this.truncateText(contextSentence, 60)}..." in the context of ${topic}.`,
+          `Describe how the concept of ${concept} relates to: "${this.truncateText(contextSentence, 55)}..."`,
+          `What are the key aspects of: "${this.truncateText(contextSentence, 50)}..." as presented in the textbook?`,
+          `How does the text explain the relationship between ${topic} and ${concept}?`,
+          `Summarize the main points about: "${this.truncateText(contextSentence, 45)}..." from the textbook.`,
+          `What is the textbook's perspective on: "${this.truncateText(contextSentence, 40)}..."?`
+        ];
+
+        const qIndex = Math.floor(random() * questionVariations.length);
+
         questions.push({
           type: 'saq',
-          question: `Explain the concept mentioned in the text: "${contextSentence.substring(0, 80)}..."`,
-          correctAnswer: 'This concept relates to fundamental principles discussed in the textbook material and requires understanding of the definitions and applications presented in the content.',
-          explanation: 'This question tests comprehension of key concepts extracted from the PDF.',
-          pageReference: `Page ${Math.floor(i/2) + 1}`
+          question: questionVariations[qIndex],
+          correctAnswer: `The textbook discusses how ${topic} involves ${concept} through various principles and applications. ${contextSentence.substring(0, 100)}... This demonstrates the fundamental relationships and practical implications covered in the material.`,
+          explanation: `This question evaluates comprehension of ${topic} and its connection to ${concept} within the broader context of the subject matter.`,
+          pageReference: `Page ${Math.floor(random() * 50) + 1}`
         });
       } else {
+        const questionVariations = [
+          `Discuss in detail the principles and applications of ${topic} as presented in the textbook, with specific reference to concepts like ${concept}.`,
+          `Analyze how the textbook approaches the study of ${topic}, including the key theories, experimental evidence, and practical implications discussed.`,
+          `Comprehensively explain the relationship between ${topic} and ${concept}, drawing upon specific examples and principles from the textbook content.`,
+          `Evaluate the significance of ${topic} in the broader context of physics education, based on the material covered in the textbook.`,
+          `Examine the various aspects of ${topic} covered in the textbook, including theoretical foundations, experimental verification, and real-world applications.`,
+          `Critically assess how the textbook presents ${topic} and its relationship to ${concept}, considering both strengths and limitations of the approach.`
+        ];
+
+        const qIndex = Math.floor(random() * questionVariations.length);
+
         questions.push({
           type: 'laq',
-          question: `Discuss in detail the principles and concepts related to: "${contextSentence.substring(0, 60)}..." as presented in the textbook`,
-          correctAnswer: 'This topic covers important fundamental concepts that are essential for understanding the broader subject matter discussed in the textbook. The principles involve key definitions, practical applications, and the relationships between different elements presented throughout the material.',
-          explanation: 'This long answer question evaluates deep understanding of the PDF textbook content.',
-          pageReference: `Page ${Math.floor(i/2) + 1}`
+          question: questionVariations[qIndex],
+          correctAnswer: `The textbook provides a comprehensive examination of ${topic}, covering fundamental principles, theoretical frameworks, and practical applications. Key aspects include the relationship with ${concept}, experimental verification methods, mathematical formulations, and real-world implications. The material emphasizes understanding through detailed explanations, illustrative examples, and contextual analysis that connects various concepts within the broader field of study.`,
+          explanation: `This long-form question assesses deep understanding and synthesis of multiple concepts related to ${topic} and ${concept}, requiring integration of knowledge from different sections of the textbook.`,
+          pageReference: `Page ${Math.floor(random() * 50) + 1}`
         });
       }
     }
 
+    console.log(`🎯 Generated ${questions.length} dynamic mock questions with seed: ${seed}`);
     return { questions };
+  }
+
+  // Create a seeded random number generator
+  static createSeededRandom(seed) {
+    if (!seed) return Math.random;
+    
+    // Simple seeded random function
+    let currentSeed = seed;
+    return function() {
+      currentSeed = (currentSeed * 9301 + 49297) % 233280;
+      return currentSeed / 233280;
+    };
+  }
+
+  // Helper function to safely truncate text
+  static truncateText(text, maxLength) {
+    if (text.length <= maxLength) return text;
+    return text.substring(0, maxLength).trim() + '...';
   }
 
   static parseQuizResponse(response) {
@@ -177,58 +258,43 @@ Respond with JSON only:
       
       if (jsonMatch) {
         const parsed = JSON.parse(jsonMatch[0]);
-        console.log(`✅ Successfully parsed ${parsed.questions?.length || 0} AI-generated questions`);
-        return parsed;
+        
+        // Validate that we have the right number of questions
+        if (parsed.questions && Array.isArray(parsed.questions)) {
+          console.log(`✅ Successfully parsed ${parsed.questions.length} AI-generated questions`);
+          
+          // Ensure questions are complete
+          parsed.questions = parsed.questions.map((q, index) => ({
+            ...q,
+            question: this.ensureCompleteQuestion(q.question, q.type),
+            explanation: q.explanation || `Explanation for question ${index + 1}`
+          }));
+          
+          return parsed;
+        }
       }
-      throw new Error('No valid JSON found in response');
+      throw new Error('No valid questions found in response');
     } catch (error) {
       console.error('Failed to parse quiz response:', error);
-      return this.generateMockQuestions(['mcq', 'saq', 'laq'], 3);
+      return this.generateDynamicMockQuestions('', ['mcq', 'saq', 'laq'], 5);
     }
   }
 
-  static generateMockQuestions(questionTypes, count) {
-    // Fallback mock questions
-    const mockQuestions = {
-      questions: []
-    };
-
-    const questionTemplates = {
-      mcq: {
-        type: 'mcq',
-        question: 'What is the SI unit of force?',
-        options: ['Joule', 'Newton', 'Watt', 'Pascal'],
-        correctAnswer: 1,
-        explanation: 'Force is measured in Newtons (N) in the SI system.',
-        pageReference: 'Page 45'
-      },
-      saq: {
-        type: 'saq',
-        question: 'Explain Newton\'s First Law of Motion.',
-        correctAnswer: 'An object at rest stays at rest and an object in motion stays in motion with the same speed and in the same direction unless acted upon by an unbalanced force.',
-        explanation: 'This is also known as the law of inertia.',
-        pageReference: 'Page 78'
-      },
-      laq: {
-        type: 'laq',
-        question: 'Describe the conservation of mechanical energy with examples.',
-        correctAnswer: 'Mechanical energy is conserved in isolated systems where only conservative forces act. The sum of kinetic and potential energy remains constant. Examples include a pendulum swinging or a ball falling under gravity (ignoring air resistance).',
-        explanation: 'The principle states that energy cannot be created or destroyed, only transformed.',
-        pageReference: 'Page 112'
-      }
-    };
-
-    for (let i = 0; i < count; i++) {
-      const type = questionTypes[i % questionTypes.length];
-      if (questionTemplates[type]) {
-        mockQuestions.questions.push({
-          ...questionTemplates[type],
-          question: `[Sample] ${questionTemplates[type].question} (Q${i + 1})`
-        });
+  static ensureCompleteQuestion(question, type) {
+    if (!question || question.length < 10) {
+      const base = `Question about ${type.toUpperCase()} concept`;
+      switch (type) {
+        case 'mcq': return `${base}: Which statement best describes the main principle?`;
+        case 'saq': return `${base}: Explain the key aspects of this topic.`;
+        case 'laq': return `${base}: Discuss in detail the significance and applications.`;
+        default: return 'Please answer this question based on the textbook content.';
       }
     }
+    return question;
+  }
 
-    return mockQuestions;
+  static generateMockQuestions(questionTypes, count) {
+    return this.generateDynamicMockQuestions('', questionTypes, count);
   }
 
   static calculateScore(questions, userAnswers) {

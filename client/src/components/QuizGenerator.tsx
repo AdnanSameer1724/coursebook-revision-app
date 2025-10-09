@@ -1,0 +1,260 @@
+'use client';
+
+import { useState } from 'react';
+import { Play, RotateCcw, CheckCircle, XCircle } from 'lucide-react';
+
+interface QuizQuestion {
+  type: 'mcq' | 'saq' | 'laq';
+  question: string;
+  options?: string[];
+  correctAnswer: string;
+  explanation: string;
+  pageReference?: string;
+}
+
+interface QuizGeneratorProps {
+  selectedPDF: any;
+}
+
+export default function QuizGenerator({ selectedPDF }: QuizGeneratorProps) {
+  const [questions, setQuestions] = useState<QuizQuestion[]>([]);
+  const [userAnswers, setUserAnswers] = useState<string[]>([]);
+  const [isLoading, setIsLoading] = useState(false);
+  const [quizSubmitted, setQuizSubmitted] = useState(false);
+  const [score, setScore] = useState<number | null>(null);
+
+  const generateQuiz = async () => {
+    if (!selectedPDF) {
+      alert('Please select a PDF first');
+      return;
+    }
+
+    setIsLoading(true);
+    try {
+      // Mock quiz data for now - in real implementation, this would call your backend
+      const mockQuestions: QuizQuestion[] = [
+        {
+          type: 'mcq',
+          question: 'What is the SI unit of force?',
+          options: ['Joule', 'Newton', 'Watt', 'Pascal'],
+          correctAnswer: '1',
+          explanation: 'Force is measured in Newtons (N) in the SI system.',
+          pageReference: 'Page 45'
+        },
+        {
+          type: 'saq',
+          question: 'Explain Newton\'s First Law of Motion.',
+          correctAnswer: 'An object at rest stays at rest and an object in motion stays in motion with the same speed and in the same direction unless acted upon by an unbalanced force.',
+          explanation: 'This is also known as the law of inertia.',
+          pageReference: 'Page 78'
+        },
+        {
+          type: 'laq',
+          question: 'Describe the conservation of mechanical energy with examples.',
+          correctAnswer: 'Mechanical energy is conserved in isolated systems where only conservative forces act. The sum of kinetic and potential energy remains constant.',
+          explanation: 'Examples include a pendulum swinging or a ball falling under gravity (ignoring air resistance).',
+          pageReference: 'Page 112'
+        }
+      ];
+
+      setQuestions(mockQuestions);
+      setUserAnswers(new Array(mockQuestions.length).fill(''));
+      setQuizSubmitted(false);
+      setScore(null);
+    } catch (error) {
+      console.error('Error generating quiz:', error);
+      alert('Failed to generate quiz');
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  const handleAnswerChange = (questionIndex: number, answer: string) => {
+    const newAnswers = [...userAnswers];
+    newAnswers[questionIndex] = answer;
+    setUserAnswers(newAnswers);
+  };
+
+  const submitQuiz = () => {
+    let calculatedScore = 0;
+    questions.forEach((question, index) => {
+      if (question.type === 'mcq' && userAnswers[index] === question.correctAnswer) {
+        calculatedScore++;
+      }
+      // For SAQ and LAQ, we'd need more sophisticated checking
+    });
+    
+    setScore(calculatedScore);
+    setQuizSubmitted(true);
+  };
+
+  const resetQuiz = () => {
+    setQuestions([]);
+    setUserAnswers([]);
+    setQuizSubmitted(false);
+    setScore(null);
+  };
+
+  if (!selectedPDF) {
+    return (
+      <div className="bg-white rounded-lg shadow-sm border p-8 text-center">
+        <div className="text-gray-400 mb-4">
+          <svg className="w-16 h-16 mx-auto" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1} d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
+          </svg>
+        </div>
+        <h3 className="text-lg font-medium text-gray-900 mb-2">No PDF Selected</h3>
+        <p className="text-gray-500">Please select a PDF to generate quizzes.</p>
+      </div>
+    );
+  }
+
+  return (
+    <div className="bg-white rounded-lg shadow-sm border p-6">
+      <div className="flex justify-between items-center mb-6">
+        <h2 className="text-xl font-semibold">Quiz Generator</h2>
+        <div className="flex space-x-3">
+          {questions.length === 0 ? (
+            <button
+              onClick={generateQuiz}
+              disabled={isLoading}
+              className="flex items-center space-x-2 bg-blue-600 text-white px-4 py-2 rounded-lg hover:bg-blue-700 disabled:opacity-50"
+            >
+              <Play className="w-4 h-4" />
+              <span>{isLoading ? 'Generating...' : 'Generate Quiz'}</span>
+            </button>
+          ) : (
+            <button
+              onClick={resetQuiz}
+              className="flex items-center space-x-2 bg-gray-600 text-white px-4 py-2 rounded-lg hover:bg-gray-700"
+            >
+              <RotateCcw className="w-4 h-4" />
+              <span>New Quiz</span>
+            </button>
+          )}
+        </div>
+      </div>
+
+      {questions.length === 0 && !isLoading && (
+        <div className="text-center py-12">
+          <div className="text-gray-400 mb-4">
+            <svg className="w-24 h-24 mx-auto" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1} d="M8.228 9c.549-1.165 2.03-2 3.772-2 2.21 0 4 1.343 4 3 0 1.4-1.278 2.575-3.006 2.907-.542.104-.994.54-.994 1.093m0 3h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
+            </svg>
+          </div>
+          <h3 className="text-lg font-medium text-gray-900 mb-2">Ready to Test Your Knowledge?</h3>
+          <p className="text-gray-500 mb-6">Generate a quiz based on the selected PDF to reinforce your learning.</p>
+          <button
+            onClick={generateQuiz}
+            className="bg-blue-600 text-white px-6 py-3 rounded-lg hover:bg-blue-700"
+          >
+            Generate Your First Quiz
+          </button>
+        </div>
+      )}
+
+      {isLoading && (
+        <div className="text-center py-12">
+          <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-blue-600 mx-auto"></div>
+          <p className="text-gray-500 mt-4">Generating quiz questions...</p>
+        </div>
+      )}
+
+      {questions.length > 0 && (
+        <div className="space-y-6">
+          {questions.map((question, index) => (
+            <div key={index} className="border rounded-lg p-6">
+              <div className="flex justify-between items-start mb-4">
+                <h3 className="text-lg font-medium flex-1">
+                  Q{index + 1}: {question.question}
+                </h3>
+                <span className="text-sm bg-blue-100 text-blue-800 px-2 py-1 rounded capitalize">
+                  {question.type.toUpperCase()}
+                </span>
+              </div>
+
+              {question.pageReference && (
+                <p className="text-sm text-gray-500 mb-4">Reference: {question.pageReference}</p>
+              )}
+
+              {question.type === 'mcq' && question.options && (
+                <div className="space-y-2">
+                  {question.options.map((option, optionIndex) => (
+                    <label key={optionIndex} className="flex items-center space-x-3 p-2 hover:bg-gray-50 rounded">
+                      <input
+                        type="radio"
+                        name={`question-${index}`}
+                        value={optionIndex.toString()}
+                        checked={userAnswers[index] === optionIndex.toString()}
+                        onChange={(e) => handleAnswerChange(index, e.target.value)}
+                        disabled={quizSubmitted}
+                        className="w-4 h-4 text-blue-600"
+                      />
+                      <span className={`
+                        flex-1
+                        ${quizSubmitted && optionIndex.toString() === question.correctAnswer ? 'text-green-600 font-medium' : ''}
+                        ${quizSubmitted && userAnswers[index] === optionIndex.toString() && optionIndex.toString() !== question.correctAnswer ? 'text-red-600' : ''}
+                      `}>
+                        {option}
+                      </span>
+                      {quizSubmitted && optionIndex.toString() === question.correctAnswer && (
+                        <CheckCircle className="w-5 h-5 text-green-500" />
+                      )}
+                      {quizSubmitted && userAnswers[index] === optionIndex.toString() && optionIndex.toString() !== question.correctAnswer && (
+                        <XCircle className="w-5 h-5 text-red-500" />
+                      )}
+                    </label>
+                  ))}
+                </div>
+              )}
+
+              {(question.type === 'saq' || question.type === 'laq') && (
+                <textarea
+                  value={userAnswers[index]}
+                  onChange={(e) => handleAnswerChange(index, e.target.value)}
+                  disabled={quizSubmitted}
+                  placeholder={`Type your ${question.type === 'saq' ? 'short' : 'long'} answer here...`}
+                  className="w-full h-32 p-3 border rounded-lg resize-none focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+                />
+              )}
+
+              {quizSubmitted && (
+                <div className="mt-4 p-4 bg-gray-50 rounded-lg">
+                  <h4 className="font-medium text-gray-900 mb-2">Explanation:</h4>
+                  <p className="text-gray-700">{question.explanation}</p>
+                </div>
+              )}
+            </div>
+          ))}
+
+          {!quizSubmitted && (
+            <div className="text-center">
+              <button
+                onClick={submitQuiz}
+                className="bg-green-600 text-white px-8 py-3 rounded-lg hover:bg-green-700"
+              >
+                Submit Quiz
+              </button>
+            </div>
+          )}
+
+          {quizSubmitted && score !== null && (
+            <div className="text-center p-6 bg-gray-50 rounded-lg">
+              <h3 className="text-2xl font-bold text-gray-900 mb-2">
+                Quiz Completed!
+              </h3>
+              <p className="text-lg text-gray-700">
+                Your score: <span className="font-bold">{score}</span> out of {questions.length}
+              </p>
+              <p className="text-gray-600">
+                {score === questions.length ? 'Perfect! Excellent work! 🎉' :
+                 score >= questions.length * 0.7 ? 'Great job! Keep it up! 👍' :
+                 'Good effort! Review the material and try again. 💪'}
+              </p>
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}

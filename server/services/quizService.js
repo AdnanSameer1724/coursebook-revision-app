@@ -1,4 +1,5 @@
 const { OpenAI } = require('openai');
+const PDFExtractionService = require('./pdfExtractionService');
 
 // Initialize OpenAI
 let openai;
@@ -6,24 +7,55 @@ if (process.env.OPENAI_API_KEY) {
   openai = new OpenAI({
     apiKey: process.env.OPENAI_API_KEY
   });
+} else {
+  console.log('⚠️ OPENAI_API_KEY not set, using mock question generation');
 }
 
 class QuizService {
-  static async generateQuestions(pdfText, questionTypes = ['mcq', 'saq', 'laq'], count = 5) {
+  static async generateQuestionsFromPDF(pdfPath, questionTypes = ['mcq', 'saq', 'laq'], count = 5) {
     try {
-      // If OpenAI is not available, return mock questions
-      if (!openai) {
+      // Extract text from PDF
+      const extractionResult = await PDFExtractionService.extractTextFromPDF(pdfPath);
+      
+      if (!extractionResult.success) {
+        throw new Error(`PDF extraction failed: ${extractionResult.error}`);
+      }
+
+      const cleanedText = PDFExtractionService.cleanText(extractionResult.text);
+      
+      if (cleanedText.length < 100) {
+        console.log('⚠️ PDF text extraction yielded insufficient content, using mock questions');
         return this.generateMockQuestions(questionTypes, count);
       }
 
+      console.log(`📝 Using ${cleanedText.length} characters from PDF for quiz generation`);
+
+      // Generate questions using AI
+      if (openai) {
+        console.log('🤖 Using AI for question generation');
+        return await this.generateQuestionsWithAI(cleanedText, questionTypes, count);
+      } else {
+        // Fallback to mock questions based on PDF content
+        console.log('🔄 Using PDF-based mock questions (AI not available)');
+        return this.generateMockQuestionsFromText(cleanedText, questionTypes, count);
+      }
+    } catch (error) {
+      console.error('Quiz generation from PDF error:', error);
+      // Fallback to generic mock questions
+      return this.generateMockQuestions(questionTypes, count);
+    }
+  }
+
+  static async generateQuestionsWithAI(pdfText, questionTypes, count) {
+    try {
       const prompt = this.buildQuizPrompt(pdfText, questionTypes, count);
       
       const response = await openai.chat.completions.create({
-        model: "gpt-3.5-turbo", // Using 3.5 for cost efficiency
+        model: "gpt-3.5-turbo",
         messages: [
           {
             role: "system",
-            content: "You are a helpful educational assistant that creates high-quality quiz questions from textbook content. Always respond with valid JSON."
+            content: "You are an expert educational assistant. Create quiz questions strictly based on the provided textbook content. Make questions educational and relevant to the content."
           },
           {
             role: "user",
@@ -34,18 +66,14 @@ class QuizService {
         max_tokens: 2000
       });
 
-      const quizData = this.parseQuizResponse(response.choices[0].message.content);
-      return quizData;
+      return this.parseQuizResponse(response.choices[0].message.content);
     } catch (error) {
-      console.error('Quiz generation error:', error);
-      // Fallback to mock questions
-      return this.generateMockQuestions(questionTypes, count);
+      console.error('AI question generation failed:', error);
+      return this.generateMockQuestionsFromText(pdfText, questionTypes, count);
     }
   }
 
   static buildQuizPrompt(pdfText, questionTypes, count) {
-    const truncatedText = pdfText.substring(0, 3000); // Limit context length
-    
     const typeDescriptions = {
       'mcq': 'Multiple Choice Questions with 4 options and one correct answer',
       'saq': 'Short Answer Questions requiring 2-3 sentence answers',
@@ -58,15 +86,16 @@ class QuizService {
 Generate educational quiz questions from the following textbook content:
 
 TEXTBOOK CONTENT:
-${truncatedText}
+${pdfText}
 
 REQUIREMENTS:
 - Generate ${count} questions total distributed among: ${selectedTypes.join(', ')}
-- For MCQs: Provide 4 options, mark correct answer with index (0-3), include explanation
+- For MCQs: Provide 4 plausible options, mark correct answer with index (0-3), include educational explanation
 - For SAQs: Provide expected short answer (2-3 sentences)
 - For LAQs: Provide expected long answer (paragraph)
-- Base questions strictly on the provided content
-- Include page references as "Page X" based on content location
+- Base questions STRICTLY on the provided content
+- Make questions educational and test understanding
+- Include relevant page references as "Page X" based on content context
 - Format response as valid JSON only
 
 OUTPUT FORMAT:
@@ -94,14 +123,62 @@ Respond with JSON only:
     `;
   }
 
+  static generateMockQuestionsFromText(text, questionTypes, count) {
+    // Generate context-aware mock questions based on extracted text
+    const sentences = text.split('.');
+    const keySentences = sentences.filter(s => s.length > 20).slice(0, 10);
+    
+    const questions = [];
+    
+    for (let i = 0; i < count; i++) {
+      const type = questionTypes[i % questionTypes.length];
+      const contextSentence = keySentences[i % keySentences.length] || 'Educational concept from the textbook';
+      
+      if (type === 'mcq') {
+        questions.push({
+          type: 'mcq',
+          question: `Based on the textbook content, what is described by: "${contextSentence.substring(0, 100)}..."?`,
+          options: [
+            'A fundamental principle discussed in the text',
+            'A key concept explained in the material', 
+            'An important definition provided',
+            'A core topic covered'
+          ],
+          correctAnswer: 0,
+          explanation: 'This question tests understanding of the core concepts presented in the PDF content.',
+          pageReference: `Page ${Math.floor(i/2) + 1}`
+        });
+      } else if (type === 'saq') {
+        questions.push({
+          type: 'saq',
+          question: `Explain the concept mentioned in the text: "${contextSentence.substring(0, 80)}..."`,
+          correctAnswer: 'This concept relates to fundamental principles discussed in the textbook material and requires understanding of the definitions and applications presented in the content.',
+          explanation: 'This question tests comprehension of key concepts extracted from the PDF.',
+          pageReference: `Page ${Math.floor(i/2) + 1}`
+        });
+      } else {
+        questions.push({
+          type: 'laq',
+          question: `Discuss in detail the principles and concepts related to: "${contextSentence.substring(0, 60)}..." as presented in the textbook`,
+          correctAnswer: 'This topic covers important fundamental concepts that are essential for understanding the broader subject matter discussed in the textbook. The principles involve key definitions, practical applications, and the relationships between different elements presented throughout the material.',
+          explanation: 'This long answer question evaluates deep understanding of the PDF textbook content.',
+          pageReference: `Page ${Math.floor(i/2) + 1}`
+        });
+      }
+    }
+
+    return { questions };
+  }
+
   static parseQuizResponse(response) {
     try {
-      // Clean the response and extract JSON
       const cleanResponse = response.replace(/```json\n?|\n?```/g, '').trim();
       const jsonMatch = cleanResponse.match(/\{[\s\S]*\}/);
       
       if (jsonMatch) {
-        return JSON.parse(jsonMatch[0]);
+        const parsed = JSON.parse(jsonMatch[0]);
+        console.log(`✅ Successfully parsed ${parsed.questions?.length || 0} AI-generated questions`);
+        return parsed;
       }
       throw new Error('No valid JSON found in response');
     } catch (error) {
@@ -111,6 +188,7 @@ Respond with JSON only:
   }
 
   static generateMockQuestions(questionTypes, count) {
+    // Fallback mock questions
     const mockQuestions = {
       questions: []
     };
@@ -140,13 +218,12 @@ Respond with JSON only:
       }
     };
 
-    // Distribute questions among types
     for (let i = 0; i < count; i++) {
       const type = questionTypes[i % questionTypes.length];
       if (questionTemplates[type]) {
         mockQuestions.questions.push({
           ...questionTemplates[type],
-          question: `[Mock] ${questionTemplates[type].question} (Q${i + 1})`
+          question: `[Sample] ${questionTemplates[type].question} (Q${i + 1})`
         });
       }
     }
@@ -165,8 +242,7 @@ Respond with JSON only:
         isCorrect = parseInt(userAnswer) === question.correctAnswer;
         feedback = isCorrect ? 'Correct!' : `Incorrect. The right answer is: ${question.options[question.correctAnswer]}`;
       } else {
-        // For SAQ and LAQ, we can't auto-grade without AI
-        // For demo purposes, we'll consider them correct if not empty
+        // For SAQ and LAQ, consider them correct if not empty (for demo)
         isCorrect = userAnswer && userAnswer.trim().length > 10;
         feedback = isCorrect ? 'Good answer!' : 'Review the explanation for better understanding.';
       }

@@ -3,6 +3,7 @@ const cors = require('cors');
 const mongoose = require('mongoose');
 const path = require('path');
 const fs = require('fs');
+const multer = require('multer');
 
 const app = express();
 const PORT = process.env.PORT || 5001;
@@ -14,6 +15,7 @@ app.use(express.urlencoded({ extended: true }));
 
 // In-memory storage for development
 let quizAttempts = [];
+let uploadedPDFs = []; // Track uploaded PDFs
 let userProgress = {};
 
 // Create a default user
@@ -55,6 +57,10 @@ const connectDB = async () => {
 // Connect to database (optional)
 connectDB();
 
+// Import services
+const QuizService = require('./services/quizService');
+const PDFExtractionService = require('./services/pdfExtractionService');
+
 // Health endpoint
 app.get('/api/health', (req, res) => {
   res.json({
@@ -62,7 +68,8 @@ app.get('/api/health', (req, res) => {
     timestamp: new Date().toISOString(),
     database: isMongoDBConnected ? 'connected' : 'disconnected (using in-memory)',
     environment: process.env.NODE_ENV || 'development',
-    defaultUser: DEFAULT_USER_ID
+    defaultUser: DEFAULT_USER_ID,
+    trackedPDFs: uploadedPDFs.length
   });
 });
 
@@ -76,7 +83,6 @@ if (!fs.existsSync(uploadsDir)) {
 }
 
 // Configure multer for file storage
-const multer = require('multer');
 const storage = multer.diskStorage({
   destination: (req, file, cb) => {
     cb(null, uploadsDir);
@@ -101,7 +107,7 @@ const upload = multer({
   }
 });
 
-// PDF Upload endpoint
+// PDF Upload endpoint - with tracking
 app.post('/api/pdf/upload', upload.single('pdf'), (req, res) => {
   if (!req.file) {
     return res.status(400).json({
@@ -120,10 +126,28 @@ app.post('/api/pdf/upload', upload.single('pdf'), (req, res) => {
     uploadDate: new Date().toISOString(),
   };
 
+  // Store the PDF info
+  uploadedPDFs.push(pdf);
+  
+  // Keep only recent 10 PDFs to avoid memory issues
+  if (uploadedPDFs.length > 10) {
+    uploadedPDFs = uploadedPDFs.slice(-10);
+  }
+
+  console.log(`✅ PDF uploaded and tracked: ${pdf.originalName} (ID: ${pdf.id}, File: ${pdf.filename})`);
+
   res.json({
     success: true,
     message: 'PDF uploaded successfully',
     pdf: pdf
+  });
+});
+
+// Get list of uploaded PDFs
+app.get('/api/pdf/list', (req, res) => {
+  res.json({
+    success: true,
+    pdfs: uploadedPDFs
   });
 });
 
@@ -141,6 +165,66 @@ app.get('/api/pdf/:filename', (req, res) => {
   
   res.setHeader('Content-Type', 'application/pdf');
   res.sendFile(filePath);
+});
+
+// PDF-based quiz generation
+app.post('/api/quiz/generate-from-pdf', async (req, res) => {
+  try {
+    const { pdfId, questionTypes = ['mcq', 'saq', 'laq'], count = 5 } = req.body;
+
+    if (!pdfId) {
+      return res.status(400).json({
+        success: false,
+        error: 'PDF ID is required'
+      });
+    }
+
+    console.log(`🔍 Looking for PDF with ID: ${pdfId}`);
+    console.log(`📚 Tracked PDFs:`, uploadedPDFs.map(p => ({ id: p.id, filename: p.filename })));
+    
+    // Find the PDF in our tracked list
+    const pdf = uploadedPDFs.find(p => p.id === pdfId);
+    
+    if (!pdf) {
+      return res.status(404).json({
+        success: false,
+        error: `PDF with ID ${pdfId} not found in tracked uploads`,
+        availablePDFs: uploadedPDFs.map(p => ({ id: p.id, name: p.originalName }))
+      });
+    }
+
+    const pdfPath = path.join(uploadsDir, pdf.filename);
+    
+    if (!fs.existsSync(pdfPath)) {
+      return res.status(404).json({
+        success: false,
+        error: `PDF file not found on disk: ${pdfPath}`
+      });
+    }
+
+    console.log(`✅ Found PDF: ${pdf.originalName} (${pdf.filename})`);
+    console.log(`📊 Generating ${count} questions from PDF content...`);
+    
+    const quizData = await QuizService.generateQuestionsFromPDF(pdfPath, questionTypes, count);
+    
+    const quizId = 'quiz-' + Date.now();
+
+    res.json({
+      success: true,
+      quizId: quizId,
+      questions: quizData.questions,
+      count: quizData.questions.length,
+      source: 'pdf-content',
+      pdfUsed: pdf.originalName
+    });
+
+  } catch (error) {
+    console.error('PDF-based quiz generation error:', error);
+    res.status(500).json({ 
+      success: false, 
+      error: error.message 
+    });
+  }
 });
 
 // Quiz attempt storage - ALWAYS use default user
@@ -204,7 +288,7 @@ app.get('/api/progress/:userId', async (req, res) => {
 
     const formattedAttempts = recentAttempts.map(attempt => ({
       id: attempt._id,
-      pdfName: attempt.pdfId.includes('pdf-') ? `Uploaded PDF` : `Sample PDF`,
+      pdfName: getPDFName(attempt.pdfId),
       score: attempt.score,
       totalQuestions: attempt.totalQuestions,
       percentage: attempt.percentage,
@@ -236,6 +320,64 @@ app.get('/api/progress/:userId', async (req, res) => {
       error: 'Failed to fetch progress' 
     });
   }
+});
+
+// Helper function to get PDF name from ID
+function getPDFName(pdfId) {
+  const pdf = uploadedPDFs.find(p => p.id === pdfId);
+  return pdf ? pdf.originalName : `PDF ${pdfId}`;
+}
+
+// Mock quiz generation (fallback endpoint)
+app.post('/api/quiz/generate', (req, res) => {
+  const mockQuestions = [
+    {
+      type: 'mcq',
+      question: 'What is the SI unit of force?',
+      options: ['Joule', 'Newton', 'Watt', 'Pascal'],
+      correctAnswer: '1',
+      explanation: 'Force is measured in Newtons (N) in the SI system.',
+      pageReference: 'Page 45'
+    },
+    {
+      type: 'saq',
+      question: 'Explain Newton\'s First Law of Motion.',
+      correctAnswer: 'An object at rest stays at rest and an object in motion stays in motion with the same speed and in the same direction unless acted upon by an unbalanced force.',
+      explanation: 'This is also known as the law of inertia.',
+      pageReference: 'Page 78'
+    }
+  ];
+
+  res.json({
+    success: true,
+    quizId: 'quiz-' + Date.now(),
+    questions: mockQuestions
+  });
+});
+
+// Mock chat endpoint
+app.post('/api/chat/message', (req, res) => {
+  res.json({
+    success: true,
+    sessionId: 'mock-session',
+    response: {
+      role: 'assistant',
+      content: 'This is a sample AI response. The chat feature is working!',
+      citations: ['Page 1: Sample citation'],
+      timestamp: new Date().toISOString()
+    }
+  });
+});
+
+// Get all users (for debugging)
+app.get('/api/users', (req, res) => {
+  res.json({
+    success: true,
+    users: Object.keys(userProgress),
+    defaultUser: DEFAULT_USER_ID,
+    totalQuizAttempts: quizAttempts.length,
+    totalTrackedPDFs: uploadedPDFs.length
+  });
 });
 
 // Helper functions for in-memory storage
@@ -296,64 +438,19 @@ async function createDefaultProgress(userId) {
   return progress;
 }
 
-// Mock quiz generation
-app.post('/api/quiz/generate', (req, res) => {
-  const mockQuestions = [
-    {
-      type: 'mcq',
-      question: 'What is the SI unit of force?',
-      options: ['Joule', 'Newton', 'Watt', 'Pascal'],
-      correctAnswer: '1',
-      explanation: 'Force is measured in Newtons (N) in the SI system.',
-      pageReference: 'Page 45'
-    },
-    {
-      type: 'saq',
-      question: 'Explain Newton\'s First Law of Motion.',
-      correctAnswer: 'An object at rest stays at rest and an object in motion stays in motion with the same speed and in the same direction unless acted upon by an unbalanced force.',
-      explanation: 'This is also known as the law of inertia.',
-      pageReference: 'Page 78'
-    }
-  ];
-
-  res.json({
-    success: true,
-    quizId: 'quiz-' + Date.now(),
-    questions: mockQuestions
-  });
-});
-
-// Mock chat endpoint
-app.post('/api/chat/message', (req, res) => {
-  res.json({
-    success: true,
-    sessionId: 'mock-session',
-    response: {
-      role: 'assistant',
-      content: 'This is a sample AI response. The chat feature is working!',
-      citations: ['Page 1: Sample citation'],
-      timestamp: new Date().toISOString()
-    }
-  });
-});
-
-// Get all users (for debugging)
-app.get('/api/users', (req, res) => {
-  res.json({
-    success: true,
-    users: Object.keys(userProgress),
-    defaultUser: DEFAULT_USER_ID,
-    totalQuizAttempts: quizAttempts.length
-  });
-});
-
 // Root endpoint
 app.get('/', (req, res) => {
   res.json({
     message: 'CourseBook Revision API Server',
     status: 'OK',
     version: '1.0.0',
-    defaultUser: DEFAULT_USER_ID
+    defaultUser: DEFAULT_USER_ID,
+    features: [
+      'PDF Upload & Tracking',
+      'PDF-based Quiz Generation',
+      'Progress Tracking',
+      'AI-powered Questions'
+    ]
   });
 });
 
@@ -363,6 +460,7 @@ app.listen(PORT, '0.0.0.0', () => {
   console.log(`🔗 Health: http://0.0.0.0:${PORT}/api/health`);
   console.log(`👤 Default user: ${DEFAULT_USER_ID}`);
   console.log(`📊 Progress API: http://0.0.0.0:${PORT}/api/progress/${DEFAULT_USER_ID}`);
+  console.log(`📚 PDF List API: http://0.0.0.0:${PORT}/api/pdf/list`);
   console.log(`👥 Users API: http://0.0.0.0:${PORT}/api/users`);
 });
 

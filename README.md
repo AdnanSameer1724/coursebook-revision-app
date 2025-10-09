@@ -101,14 +101,14 @@ Before running this application, ensure you have:
 Create server/.env:
 
 env
-PORT=5000
+PORT=5001
 MONGODB_URI=mongodb://localhost:27017/coursebook_revision
 OPENAI_API_KEY=your_openai_api_key_here
 NODE_ENV=development
 Create client/.env.local:
 
 env
-NEXT_PUBLIC_API_URL=http://localhost:5000/api
+NEXT_PUBLIC_API_URL=http://localhost:5001/api
 
 Run the Application
 
@@ -120,9 +120,9 @@ Access the Application
 
 Frontend: http://localhost:3000
 
-Backend API: http://localhost:5000/api
+Backend API: http://localhost:5001/api
 
-Health Check: http://localhost:5000/api/health
+Health Check: http://localhost:5001/api/health
 
 Development Setup
 For development with separate terminals:

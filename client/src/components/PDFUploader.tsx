@@ -12,6 +12,8 @@ export default function PDFUploader({ onPDFSelect }: PDFUploaderProps) {
   const [uploadedPDFs, setUploadedPDFs] = useState<any[]>([]);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
+    const API_BASE_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:5001/api';
+
   const handleFileSelect = async (file: File) => {
     if (file.type !== 'application/pdf') {
       alert('Please select a PDF file');
@@ -22,7 +24,7 @@ export default function PDFUploader({ onPDFSelect }: PDFUploaderProps) {
     formData.append('pdf', file);
 
     try {
-      const response = await fetch('http://localhost:5000/api/pdf/upload', {
+      const response = await fetch(`${API_BASE_URL}/pdf/upload`, {
         method: 'POST',
         body: formData,
       });

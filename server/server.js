@@ -1,120 +1,369 @@
 const express = require('express');
 const cors = require('cors');
-const dotenv = require('dotenv');
+const mongoose = require('mongoose');
 const path = require('path');
 const fs = require('fs');
 
-// Load environment variables
-dotenv.config();
-
-// Import database service
-const DatabaseService = require('./services/databaseService');
-
 const app = express();
-const PORT = process.env.PORT || 5000;
-
-// Ensure upload directories exist (for local development)
-if (process.env.NODE_ENV !== 'production') {
-  const uploadDirs = ['uploads', 'uploads/pdfs'];
-  uploadDirs.forEach(dir => {
-    if (!fs.existsSync(dir)) {
-      fs.mkdirSync(dir, { recursive: true });
-    }
-  });
-}
+const PORT = process.env.PORT || 5001;
 
 // Middleware
-app.use(cors({
-  origin: [
-    'http://localhost:3000',
-    'https://your-frontend-app.vercel.app' // Your Vercel frontend URL
-  ],
-  credentials: true
-}));
+app.use(cors());
 app.use(express.json({ limit: '50mb' }));
 app.use(express.urlencoded({ extended: true }));
 
-// Serve static files only in development
-if (process.env.NODE_ENV !== 'production') {
-  app.use('/uploads', express.static('uploads'));
-}
+// In-memory storage for development
+let quizAttempts = [];
+let userProgress = {};
 
-// Import routes
-const pdfRoutes = require('./routes/pdfRoutes');
-const quizRoutes = require('./routes/quizRoutes');
-const chatRoutes = require('./routes/chatRoutes');
+// Create a default user
+const DEFAULT_USER_ID = 'default-user';
+userProgress[DEFAULT_USER_ID] = {
+  userId: DEFAULT_USER_ID,
+  totalQuizzes: 0,
+  averageScore: 0,
+  totalTimeSpent: 0,
+  streak: 0,
+  lastActivity: null,
+  strengths: ['Physics Fundamentals', 'Basic Concepts'],
+  weaknesses: ['Advanced Topics', 'Complex Calculations'],
+  createdAt: new Date(),
+  updatedAt: new Date()
+};
 
-// Use routes
-app.use('/api/pdf', pdfRoutes);
-app.use('/api/quiz', quizRoutes);
-app.use('/api/chat', chatRoutes);
+console.log(`👤 Created default user: ${DEFAULT_USER_ID}`);
 
-// Health check endpoint with DB status
-app.get('/api/health', (req, res) => {
-  const dbStatus = DatabaseService.isConnected() ? 'connected' : 'disconnected';
-  
-  res.json({ 
-    status: 'Server is running', 
-    timestamp: new Date().toISOString(),
-    version: '1.0.0',
-    database: dbStatus,
-    environment: process.env.NODE_ENV || 'development'
-  });
-});
+// MongoDB Connection (optional)
+let isMongoDBConnected = false;
 
-// Serve uploaded files - handle differently for production
-app.get('/uploads/pdfs/:filename', (req, res) => {
-  if (process.env.NODE_ENV === 'production') {
-    return res.status(404).json({ error: 'File serving not available in production' });
-  }
-  
-  const filename = req.params.filename;
-  const filePath = path.join(__dirname, 'uploads', 'pdfs', filename);
-  
-  if (fs.existsSync(filePath)) {
-    res.sendFile(filePath);
-  } else {
-    res.status(404).json({ error: 'File not found' });
-  }
-});
-
-// Error handling middleware
-app.use((error, req, res, next) => {
-  console.error('Server Error:', error);
-  res.status(500).json({ 
-    error: 'Internal server error',
-    message: error.message 
-  });
-});
-
-// 404 handler
-app.use('*', (req, res) => {
-  res.status(404).json({ error: 'Endpoint not found' });
-});
-
-// Start server with database connection
-async function startServer() {
+const connectDB = async () => {
   try {
-    // Connect to database
-    await DatabaseService.connect();
-    
-    // Start the server
-    if (process.env.NODE_ENV !== 'production') {
-      app.listen(PORT, () => {
-        console.log(`🚀 Server running on port ${PORT}`);
-        console.log(`📚 CourseBook Revision Backend Ready`);
-        console.log(`🗄️ Database: ${DatabaseService.isConnected() ? 'Connected' : 'Disconnected'}`);
-        console.log(`🔗 Health check: http://localhost:${PORT}/api/health`);
-      });
+    if (!process.env.MONGODB_URI) {
+      console.log('⚠️ MONGODB_URI not set, using in-memory storage');
+      return;
     }
+    
+    await mongoose.connect(process.env.MONGODB_URI);
+    isMongoDBConnected = true;
+    console.log('✅ Connected to MongoDB');
   } catch (error) {
-    console.error('❌ Failed to start server:', error);
-    process.exit(1);
+    console.log('❌ MongoDB connection failed:', error.message);
+    console.log('⚠️ Using in-memory storage instead');
+  }
+};
+
+// Connect to database (optional)
+connectDB();
+
+// Health endpoint
+app.get('/api/health', (req, res) => {
+  res.json({
+    status: 'Server is running',
+    timestamp: new Date().toISOString(),
+    database: isMongoDBConnected ? 'connected' : 'disconnected (using in-memory)',
+    environment: process.env.NODE_ENV || 'development',
+    defaultUser: DEFAULT_USER_ID
+  });
+});
+
+// Serve uploaded PDF files
+app.use('/api/pdf', express.static(path.join(__dirname, 'uploads')));
+
+// Create uploads directory if it doesn't exist
+const uploadsDir = path.join(__dirname, 'uploads');
+if (!fs.existsSync(uploadsDir)) {
+  fs.mkdirSync(uploadsDir, { recursive: true });
+}
+
+// Configure multer for file storage
+const multer = require('multer');
+const storage = multer.diskStorage({
+  destination: (req, file, cb) => {
+    cb(null, uploadsDir);
+  },
+  filename: (req, file, cb) => {
+    const uniqueName = `pdf-${Date.now()}-${Math.round(Math.random() * 1E9)}.pdf`;
+    cb(null, uniqueName);
+  }
+});
+
+const upload = multer({ 
+  storage: storage,
+  fileFilter: (req, file, cb) => {
+    if (file.mimetype === 'application/pdf') {
+      cb(null, true);
+    } else {
+      cb(new Error('Only PDF files are allowed'), false);
+    }
+  },
+  limits: {
+    fileSize: 10 * 1024 * 1024 // 10MB limit
+  }
+});
+
+// PDF Upload endpoint
+app.post('/api/pdf/upload', upload.single('pdf'), (req, res) => {
+  if (!req.file) {
+    return res.status(400).json({
+      success: false,
+      message: 'No PDF file uploaded'
+    });
+  }
+
+  const pdf = {
+    id: 'pdf-' + Date.now(),
+    filename: req.file.filename,
+    originalName: req.file.originalname,
+    path: req.file.filename,
+    size: req.file.size,
+    numPages: Math.floor(Math.random() * 50) + 10,
+    uploadDate: new Date().toISOString(),
+  };
+
+  res.json({
+    success: true,
+    message: 'PDF uploaded successfully',
+    pdf: pdf
+  });
+});
+
+// Get PDF file endpoint
+app.get('/api/pdf/:filename', (req, res) => {
+  const filename = req.params.filename;
+  const filePath = path.join(uploadsDir, filename);
+  
+  if (!fs.existsSync(filePath)) {
+    return res.status(404).json({
+      success: false,
+      message: 'PDF file not found'
+    });
+  }
+  
+  res.setHeader('Content-Type', 'application/pdf');
+  res.sendFile(filePath);
+});
+
+// Quiz attempt storage - ALWAYS use default user
+app.post('/api/quiz/attempt', async (req, res) => {
+  try {
+    const { pdfId, questions, userAnswers, score, totalQuestions, timeSpent, questionTypes } = req.body;
+
+    const attemptData = {
+      pdfId: pdfId || 'mock-pdf-id',
+      questions,
+      userAnswers,
+      score,
+      totalQuestions,
+      percentage: Math.round((score / totalQuestions) * 100),
+      timeSpent: timeSpent || 5,
+      questionTypes,
+      userId: DEFAULT_USER_ID // Always use default user
+    };
+
+    const attempt = {
+      _id: 'attempt-' + Date.now(),
+      ...attemptData,
+      createdAt: new Date(),
+      submittedAt: new Date()
+    };
+    
+    quizAttempts.push(attempt);
+    
+    // Update user progress for default user
+    await updateUserProgressInMemory(DEFAULT_USER_ID, attempt);
+
+    console.log(`✅ Quiz attempt saved for ${DEFAULT_USER_ID}: ${attempt._id}, Score: ${score}/${totalQuestions} (${attempt.percentage}%)`);
+
+    res.json({
+      success: true,
+      attemptId: attempt._id,
+      percentage: attemptData.percentage
+    });
+
+  } catch (error) {
+    console.error('Error saving quiz attempt:', error);
+    res.status(500).json({ 
+      success: false, 
+      error: 'Failed to save quiz attempt' 
+    });
+  }
+});
+
+// Get user progress - ALWAYS return default user's progress
+app.get('/api/progress/:userId', async (req, res) => {
+  try {
+    const { userId } = req.params;
+    
+    // Always return the default user's progress, regardless of requested userId
+    const progress = userProgress[DEFAULT_USER_ID];
+    
+    const recentAttempts = quizAttempts
+      .filter(attempt => attempt.userId === DEFAULT_USER_ID)
+      .sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt))
+      .slice(0, 5);
+
+    const formattedAttempts = recentAttempts.map(attempt => ({
+      id: attempt._id,
+      pdfName: attempt.pdfId.includes('pdf-') ? `Uploaded PDF` : `Sample PDF`,
+      score: attempt.score,
+      totalQuestions: attempt.totalQuestions,
+      percentage: attempt.percentage,
+      date: attempt.createdAt,
+      timeSpent: attempt.timeSpent,
+      questionTypes: attempt.questionTypes
+    }));
+
+    console.log(`📊 Progress for ${DEFAULT_USER_ID}: ${progress.totalQuizzes} quizzes, ${Math.round(progress.averageScore)}% avg`);
+
+    res.json({
+      success: true,
+      progress: {
+        totalQuizzes: progress.totalQuizzes,
+        averageScore: Math.round(progress.averageScore),
+        totalTimeSpent: progress.totalTimeSpent,
+        streak: progress.streak,
+        lastActivity: progress.lastActivity,
+        strengths: progress.strengths,
+        weaknesses: progress.weaknesses
+      },
+      recentAttempts: formattedAttempts
+    });
+
+  } catch (error) {
+    console.error('Error fetching progress:', error);
+    res.status(500).json({ 
+      success: false, 
+      error: 'Failed to fetch progress' 
+    });
+  }
+});
+
+// Helper functions for in-memory storage
+async function updateUserProgressInMemory(userId, quizAttempt) {
+  let progress = userProgress[userId];
+  
+  if (!progress) {
+    progress = await createDefaultProgress(userId);
+  }
+
+  // Update basic stats
+  progress.totalQuizzes += 1;
+  progress.totalTimeSpent += quizAttempt.timeSpent || 0;
+  
+  // Update average score
+  const totalScore = (progress.averageScore * (progress.totalQuizzes - 1)) + quizAttempt.percentage;
+  progress.averageScore = totalScore / progress.totalQuizzes;
+
+  // Update streak
+  const today = new Date();
+  const yesterday = new Date(today);
+  yesterday.setDate(yesterday.getDate() - 1);
+  
+  if (!progress.lastActivity) {
+    progress.streak = 1;
+  } else if (progress.lastActivity.toDateString() === yesterday.toDateString()) {
+    progress.streak += 1;
+  } else if (progress.lastActivity.toDateString() !== today.toDateString()) {
+    progress.streak = 1;
+  }
+  
+  progress.lastActivity = today;
+  progress.updatedAt = today;
+  
+  // Update strengths/weaknesses based on performance
+  if (quizAttempt.percentage >= 80) {
+    progress.strengths = [...new Set([...progress.strengths, 'Recent Performance'])].slice(0, 3);
+  } else if (quizAttempt.percentage <= 50) {
+    progress.weaknesses = [...new Set([...progress.weaknesses, 'Recent Performance'])].slice(0, 3);
   }
 }
 
-// Start the application
-startServer();
+async function createDefaultProgress(userId) {
+  const progress = {
+    userId,
+    totalQuizzes: 0,
+    averageScore: 0,
+    totalTimeSpent: 0,
+    streak: 0,
+    lastActivity: null,
+    strengths: ['Physics Fundamentals', 'Basic Concepts'],
+    weaknesses: ['Advanced Topics', 'Complex Calculations'],
+    createdAt: new Date(),
+    updatedAt: new Date()
+  };
+  
+  userProgress[userId] = progress;
+  return progress;
+}
 
-// Export for Vercel
+// Mock quiz generation
+app.post('/api/quiz/generate', (req, res) => {
+  const mockQuestions = [
+    {
+      type: 'mcq',
+      question: 'What is the SI unit of force?',
+      options: ['Joule', 'Newton', 'Watt', 'Pascal'],
+      correctAnswer: '1',
+      explanation: 'Force is measured in Newtons (N) in the SI system.',
+      pageReference: 'Page 45'
+    },
+    {
+      type: 'saq',
+      question: 'Explain Newton\'s First Law of Motion.',
+      correctAnswer: 'An object at rest stays at rest and an object in motion stays in motion with the same speed and in the same direction unless acted upon by an unbalanced force.',
+      explanation: 'This is also known as the law of inertia.',
+      pageReference: 'Page 78'
+    }
+  ];
+
+  res.json({
+    success: true,
+    quizId: 'quiz-' + Date.now(),
+    questions: mockQuestions
+  });
+});
+
+// Mock chat endpoint
+app.post('/api/chat/message', (req, res) => {
+  res.json({
+    success: true,
+    sessionId: 'mock-session',
+    response: {
+      role: 'assistant',
+      content: 'This is a sample AI response. The chat feature is working!',
+      citations: ['Page 1: Sample citation'],
+      timestamp: new Date().toISOString()
+    }
+  });
+});
+
+// Get all users (for debugging)
+app.get('/api/users', (req, res) => {
+  res.json({
+    success: true,
+    users: Object.keys(userProgress),
+    defaultUser: DEFAULT_USER_ID,
+    totalQuizAttempts: quizAttempts.length
+  });
+});
+
+// Root endpoint
+app.get('/', (req, res) => {
+  res.json({
+    message: 'CourseBook Revision API Server',
+    status: 'OK',
+    version: '1.0.0',
+    defaultUser: DEFAULT_USER_ID
+  });
+});
+
+// Start server
+app.listen(PORT, '0.0.0.0', () => {
+  console.log(`🚀 Server running on port ${PORT}`);
+  console.log(`🔗 Health: http://0.0.0.0:${PORT}/api/health`);
+  console.log(`👤 Default user: ${DEFAULT_USER_ID}`);
+  console.log(`📊 Progress API: http://0.0.0.0:${PORT}/api/progress/${DEFAULT_USER_ID}`);
+  console.log(`👥 Users API: http://0.0.0.0:${PORT}/api/users`);
+});
+
 module.exports = app;

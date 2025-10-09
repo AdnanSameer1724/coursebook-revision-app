@@ -11,6 +11,8 @@ import { FileText, MessageSquare, HelpCircle, BarChart3 } from 'lucide-react';
 export default function Home() {
   const [activeTab, setActiveTab] = useState<'pdf' | 'quiz' | 'chat' | 'progress'>('pdf');
   const [selectedPDF, setSelectedPDF] = useState<any>(null);
+  const [quizResults, setQuizResults] = useState<any[]>([]);
+  const [refreshProgress, setRefreshProgress] = useState(0);
 
   const tabs = [
     { id: 'pdf' as const, name: 'PDF Viewer', icon: FileText },
@@ -18,6 +20,23 @@ export default function Home() {
     { id: 'chat' as const, name: 'AI Assistant', icon: MessageSquare },
     { id: 'progress' as const, name: 'Progress', icon: BarChart3 },
   ];
+
+  const handleQuizComplete = (results: any) => {
+    setQuizResults(prev => [...prev, results]);
+    // Trigger refresh of progress dashboard
+    setRefreshProgress(prev => prev + 1);
+    
+    // Show success notification
+    console.log('Quiz completed!', results);
+  };
+
+  const handleTabChange = (tab: 'pdf' | 'quiz' | 'chat' | 'progress') => {
+    setActiveTab(tab);
+    // Refresh progress data when switching to progress tab
+    if (tab === 'progress') {
+      setRefreshProgress(prev => prev + 1);
+    }
+  };
 
   return (
     <div className="min-h-screen bg-gradient-to-br from-blue-50 to-indigo-100">
@@ -40,7 +59,7 @@ export default function Home() {
                 return (
                   <button
                     key={tab.id}
-                    onClick={() => setActiveTab(tab.id)}
+                    onClick={() => handleTabChange(tab.id)}
                     className={`flex items-center space-x-2 px-4 py-2 rounded-lg text-sm font-medium transition-all duration-200 ${
                       activeTab === tab.id
                         ? 'bg-white text-blue-600 shadow-sm'
@@ -67,7 +86,10 @@ export default function Home() {
         )}
 
         {activeTab === 'quiz' && (
-          <QuizGenerator selectedPDF={selectedPDF} />
+          <QuizGenerator 
+            selectedPDF={selectedPDF} 
+            onQuizComplete={handleQuizComplete}
+          />
         )}
 
         {activeTab === 'chat' && (
@@ -75,9 +97,23 @@ export default function Home() {
         )}
 
         {activeTab === 'progress' && (
-          <ProgressDashboard />
+          <ProgressDashboard key={refreshProgress} />
         )}
       </main>
+
+      {/* Quiz Completion Toast Notification */}
+      {quizResults.length > 0 && (
+        <div className="fixed bottom-4 right-4 bg-green-600 text-white px-6 py-3 rounded-lg shadow-lg animate-in slide-in-from-right-5">
+          <div className="flex items-center space-x-2">
+            <div className="w-6 h-6 bg-white/20 rounded-full flex items-center justify-center">
+              <BarChart3 className="w-3 h-3" />
+            </div>
+            <span className="font-medium">
+              Quiz completed! {quizResults[quizResults.length - 1].percentage}% score
+            </span>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

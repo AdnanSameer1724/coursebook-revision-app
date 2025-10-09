@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import { Play, RotateCcw, CheckCircle, XCircle } from 'lucide-react';
 
 interface QuizQuestion {
@@ -14,14 +14,18 @@ interface QuizQuestion {
 
 interface QuizGeneratorProps {
   selectedPDF: any;
+  onQuizComplete?: (results: any) => void;
 }
 
-export default function QuizGenerator({ selectedPDF }: QuizGeneratorProps) {
+export default function QuizGenerator({ selectedPDF, onQuizComplete }: QuizGeneratorProps) {
   const [questions, setQuestions] = useState<QuizQuestion[]>([]);
   const [userAnswers, setUserAnswers] = useState<string[]>([]);
   const [isLoading, setIsLoading] = useState(false);
   const [quizSubmitted, setQuizSubmitted] = useState(false);
   const [score, setScore] = useState<number | null>(null);
+  const [timeStarted, setTimeStarted] = useState<Date | null>(null);
+
+  const API_BASE_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:5001/api';
 
   const generateQuiz = async () => {
     if (!selectedPDF) {
@@ -30,8 +34,33 @@ export default function QuizGenerator({ selectedPDF }: QuizGeneratorProps) {
     }
 
     setIsLoading(true);
+    setTimeStarted(new Date());
     try {
-      // Mock quiz data for now - in real implementation, this would call your backend
+      const response = await fetch(`${API_BASE_URL}/quiz/generate`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          pdfText: selectedPDF.text || 'Physics textbook content about motion, laws, and energy.',
+          questionTypes: ['mcq', 'saq', 'laq'],
+          count: 5
+        })
+      });
+
+      const data = await response.json();
+      
+      if (data.success) {
+        setQuestions(data.questions);
+        setUserAnswers(new Array(data.questions.length).fill(''));
+        setQuizSubmitted(false);
+        setScore(null);
+      } else {
+        throw new Error(data.error || 'Failed to generate quiz');
+      }
+    } catch (error) {
+      console.error('Error generating quiz:', error);
+      // Fallback to mock questions
       const mockQuestions: QuizQuestion[] = [
         {
           type: 'mcq',
@@ -47,25 +76,54 @@ export default function QuizGenerator({ selectedPDF }: QuizGeneratorProps) {
           correctAnswer: 'An object at rest stays at rest and an object in motion stays in motion with the same speed and in the same direction unless acted upon by an unbalanced force.',
           explanation: 'This is also known as the law of inertia.',
           pageReference: 'Page 78'
-        },
-        {
-          type: 'laq',
-          question: 'Describe the conservation of mechanical energy with examples.',
-          correctAnswer: 'Mechanical energy is conserved in isolated systems where only conservative forces act. The sum of kinetic and potential energy remains constant.',
-          explanation: 'Examples include a pendulum swinging or a ball falling under gravity (ignoring air resistance).',
-          pageReference: 'Page 112'
         }
       ];
-
       setQuestions(mockQuestions);
       setUserAnswers(new Array(mockQuestions.length).fill(''));
-      setQuizSubmitted(false);
-      setScore(null);
-    } catch (error) {
-      console.error('Error generating quiz:', error);
-      alert('Failed to generate quiz');
     } finally {
       setIsLoading(false);
+    }
+  };
+
+  const saveQuizAttempt = async (results: any) => {
+    try {
+      const timeSpent = timeStarted ? Math.round((new Date().getTime() - timeStarted.getTime()) / 1000 / 60) : 5;
+      
+      const questionTypes = {
+        mcq: questions.filter(q => q.type === 'mcq').length,
+        saq: questions.filter(q => q.type === 'saq').length,
+        laq: questions.filter(q => q.type === 'laq').length
+      };
+
+      const response = await fetch(`${API_BASE_URL}/quiz/attempt`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          pdfId: selectedPDF.id,
+          questions: questions,
+          userAnswers: userAnswers,
+          score: results.score,
+          totalQuestions: results.total,
+          timeSpent: timeSpent,
+          questionTypes: questionTypes,
+          userId: 'user-123' // In real app, use actual user ID
+        })
+      });
+
+      const data = await response.json();
+      
+      if (data.success && onQuizComplete) {
+        onQuizComplete({
+          score: results.score,
+          total: results.total,
+          percentage: results.percentage,
+          attemptId: data.attemptId
+        });
+      }
+    } catch (error) {
+      console.error('Error saving quiz attempt:', error);
     }
   };
 
@@ -75,24 +133,43 @@ export default function QuizGenerator({ selectedPDF }: QuizGeneratorProps) {
     setUserAnswers(newAnswers);
   };
 
-  const submitQuiz = () => {
-    let calculatedScore = 0;
-    questions.forEach((question, index) => {
-      if (question.type === 'mcq' && userAnswers[index] === question.correctAnswer) {
-        calculatedScore++;
-      }
-      // For SAQ and LAQ, we'd need more sophisticated checking
-    });
-    
-    setScore(calculatedScore);
-    setQuizSubmitted(true);
+const submitQuiz = () => {
+  let calculatedScore = 0;
+  questions.forEach((question, index) => {
+    if (question.type === 'mcq' && userAnswers[index] === question.correctAnswer) {
+      calculatedScore++;
+    }
+    // For SAQ and LAQ, consider them correct if not empty (for demo)
+    else if ((question.type === 'saq' || question.type === 'laq') && 
+             userAnswers[index] && userAnswers[index].trim().length > 10) {
+      calculatedScore++;
+    }
+  });
+  
+  const results = {
+    score: calculatedScore,
+    total: questions.length,
+    percentage: Math.round((calculatedScore / questions.length) * 100)
   };
+  
+  setScore(calculatedScore);
+  setQuizSubmitted(true);
+  
+  // Save the attempt
+  saveQuizAttempt(results);
+  
+  // Notify parent component about quiz completion
+  if (onQuizComplete) {
+    onQuizComplete(results);
+  }
+};
 
   const resetQuiz = () => {
     setQuestions([]);
     setUserAnswers([]);
     setQuizSubmitted(false);
     setScore(null);
+    setTimeStarted(null);
   };
 
   if (!selectedPDF) {
@@ -240,19 +317,20 @@ export default function QuizGenerator({ selectedPDF }: QuizGeneratorProps) {
 
           {quizSubmitted && score !== null && (
             <div className="text-center p-6 bg-gray-50 rounded-lg">
-              <h3 className="text-2xl font-bold text-gray-900 mb-2">
+            <h3 className="text-2xl font-bold text-gray-900 mb-2">
                 Quiz Completed!
-              </h3>
-              <p className="text-lg text-gray-700">
+            </h3>
+            <p className="text-lg text-gray-700">
                 Your score: <span className="font-bold">{score}</span> out of {questions.length}
-              </p>
-              <p className="text-gray-600">
+                <span className="ml-2">({Math.round((score / questions.length) * 100)}%)</span>
+            </p>
+            <p className="text-gray-600">
                 {score === questions.length ? 'Perfect! Excellent work! 🎉' :
-                 score >= questions.length * 0.7 ? 'Great job! Keep it up! 👍' :
-                 'Good effort! Review the material and try again. 💪'}
-              </p>
+                score >= questions.length * 0.7 ? 'Great job! Keep it up! 👍' :
+                'Good effort! Review the material and try again. 💪'}
+            </p>
             </div>
-          )}
+        )}
         </div>
       )}
     </div>

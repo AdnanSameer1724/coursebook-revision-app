@@ -1,14 +1,15 @@
 /** @type {import('next').NextConfig} */
 const nextConfig = {
+  output: 'standalone', // Add this for Vercel
   images: {
     domains: ['localhost'],
+    unoptimized: true, // Add this for PDF handling
   },
   webpack: (config) => {
     config.resolve.alias = {
       ...config.resolve.alias,
     };
     
-    // Important: Exclude canvas from client-side bundle
     config.resolve.fallback = {
       ...config.resolve.fallback,
       canvas: false,
@@ -17,7 +18,6 @@ const nextConfig = {
     
     return config;
   },
-  // Remove the experimental.appDir line as it's no longer needed in Next.js 14
 }
 
 module.exports = nextConfig

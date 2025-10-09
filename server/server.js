@@ -13,19 +13,31 @@ const DatabaseService = require('./services/databaseService');
 const app = express();
 const PORT = process.env.PORT || 5000;
 
-// Ensure upload directories exist
-const uploadDirs = ['uploads', 'uploads/pdfs'];
-uploadDirs.forEach(dir => {
-  if (!fs.existsSync(dir)) {
-    fs.mkdirSync(dir, { recursive: true });
-  }
-});
+// Ensure upload directories exist (for local development)
+if (process.env.NODE_ENV !== 'production') {
+  const uploadDirs = ['uploads', 'uploads/pdfs'];
+  uploadDirs.forEach(dir => {
+    if (!fs.existsSync(dir)) {
+      fs.mkdirSync(dir, { recursive: true });
+    }
+  });
+}
 
 // Middleware
-app.use(cors());
+app.use(cors({
+  origin: [
+    'http://localhost:3000',
+    'https://your-frontend-app.vercel.app' // Your Vercel frontend URL
+  ],
+  credentials: true
+}));
 app.use(express.json({ limit: '50mb' }));
 app.use(express.urlencoded({ extended: true }));
-app.use('/uploads', express.static('uploads'));
+
+// Serve static files only in development
+if (process.env.NODE_ENV !== 'production') {
+  app.use('/uploads', express.static('uploads'));
+}
 
 // Import routes
 const pdfRoutes = require('./routes/pdfRoutes');
@@ -45,12 +57,17 @@ app.get('/api/health', (req, res) => {
     status: 'Server is running', 
     timestamp: new Date().toISOString(),
     version: '1.0.0',
-    database: dbStatus
+    database: dbStatus,
+    environment: process.env.NODE_ENV || 'development'
   });
 });
 
-// Serve uploaded files
+// Serve uploaded files - handle differently for production
 app.get('/uploads/pdfs/:filename', (req, res) => {
+  if (process.env.NODE_ENV === 'production') {
+    return res.status(404).json({ error: 'File serving not available in production' });
+  }
+  
   const filename = req.params.filename;
   const filePath = path.join(__dirname, 'uploads', 'pdfs', filename);
   
@@ -78,28 +95,18 @@ app.use('*', (req, res) => {
 // Start server with database connection
 async function startServer() {
   try {
-    // Connect to database (but don't fail if it can't connect)
+    // Connect to database
     await DatabaseService.connect();
     
     // Start the server
-    app.listen(PORT, () => {
-      console.log(`🚀 Server running on port ${PORT}`);
-      console.log(`📚 CourseBook Revision Backend Ready`);
-      console.log(`🗄️ Database: ${DatabaseService.isConnected() ? 'Connected ✅' : 'Not Connected ⚠️ (Using in-memory storage)'}`);
-      console.log(`🔗 Health check: http://localhost:${PORT}/api/health`);
-      
-      if (!DatabaseService.isConnected()) {
-        console.log('\n💡 Database not connected. The app will still work with:');
-        console.log('   - PDF uploads (files saved locally)');
-        console.log('   - Quiz generation (in-memory storage)');
-        console.log('   - Chat functionality (in-memory storage)');
-        console.log('   - But data will be lost when server restarts');
-        console.log('\n🔧 To enable database persistence:');
-        console.log('   1. Install MongoDB: brew install mongodb-community');
-        console.log('   2. Start MongoDB: brew services start mongodb-community');
-        console.log('   3. Or use MongoDB Atlas (cloud)');
-      }
-    });
+    if (process.env.NODE_ENV !== 'production') {
+      app.listen(PORT, () => {
+        console.log(`🚀 Server running on port ${PORT}`);
+        console.log(`📚 CourseBook Revision Backend Ready`);
+        console.log(`🗄️ Database: ${DatabaseService.isConnected() ? 'Connected' : 'Disconnected'}`);
+        console.log(`🔗 Health check: http://localhost:${PORT}/api/health`);
+      });
+    }
   } catch (error) {
     console.error('❌ Failed to start server:', error);
     process.exit(1);
@@ -108,3 +115,6 @@ async function startServer() {
 
 // Start the application
 startServer();
+
+// Export for Vercel
+module.exports = app;

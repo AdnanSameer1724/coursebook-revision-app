@@ -113,6 +113,22 @@ class PDFService {
     return processedChunks;
   }
 
+  static async handleFileStorage(file, text) {
+  if (process.env.NODE_ENV === 'production') {
+    // For production, you might want to use cloud storage
+    // For now, we'll store minimal data and rely on re-upload
+    return {
+      cloudPath: null, // Implement cloud storage here
+      localPath: null
+    };
+  } else {
+    // Local development - use existing file system
+    return {
+      localPath: file.path
+    };
+  }
+}
+
   // Database operations
   static async savePDF(pdfData) {
     try {
